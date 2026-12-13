@@ -120,7 +120,7 @@ def test_expired_jwt_is_rejected(client: TestClient) -> None:
             "sub": "1",
             "iat": datetime.now(timezone.utc) - timedelta(minutes=5),
             "exp": datetime.now(timezone.utc) - timedelta(minutes=1),
-            "iss": "nectar-accommodation-management",
+            "iss": "accommodation-management-system",
         },
         TEST_JWT_SECRET,
         algorithm="HS256",

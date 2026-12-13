@@ -7,7 +7,7 @@ from app.core.config import settings
 
 PASSWORD_HASHER = PasswordHash.recommended()
 JWT_ALGORITHM = "HS256"
-JWT_ISSUER = "nectar-accommodation-management"
+JWT_ISSUER = "accommodation-management-system"
 
 
 class AuthConfigurationError(RuntimeError):
