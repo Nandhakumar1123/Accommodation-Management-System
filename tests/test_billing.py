@@ -38,7 +38,7 @@ def create_allocation(db: Session, profile: ResidentProfile, start=date(2024, 1,
     floor = Floor(building_id=building.id, floor_number=0, floor_name="Ground")
     db.add(floor)
     db.flush()
-    room = Room(floor_id=floor.id, room_number=f"B{suffix}", room_type="Single", capacity=1, amenities=[], gender_policy="Female", status="Occupied")
+    room = Room(floor_id=floor.id, room_number=f"B{suffix}", room_type="Single", capacity=2, amenities=[], gender_policy="Female", status="Occupied")
     db.add(room)
     db.flush()
     bed = Bed(room_id=room.id, bed_number=f"BED{suffix}", status="Occupied")

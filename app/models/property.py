@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database.base import Base
 
@@ -29,7 +29,10 @@ class Floor(Base):
 
 class Room(Base):
     __tablename__ = "rooms"
-    __table_args__ = (UniqueConstraint("floor_id", "room_number", name="uq_rooms_floor_number"),)
+    __table_args__ = (
+        CheckConstraint("capacity >= 2 AND capacity <= 4", name="ck_rooms_capacity_2_to_4"),
+        UniqueConstraint("floor_id", "room_number", name="uq_rooms_floor_number"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     floor_id: Mapped[int] = mapped_column(ForeignKey("floors.id", ondelete="CASCADE"), nullable=False, index=True)
     room_number: Mapped[str] = mapped_column(String(40), nullable=False)

@@ -60,26 +60,32 @@ def create_building(
     floor = Floor(building_id=building.id, floor_number=1, floor_name="First")
     db.add(floor)
     db.flush()
-    room = Room(
-        floor_id=floor.id,
-        room_number="R1",
-        room_type="Shared",
-        capacity=max(bed_count, 1),
-        amenities=[],
-        gender_policy="Mixed",
-        status=room_status,
-    )
-    db.add(room)
-    db.flush()
-    beds = [
-        Bed(
-            room_id=room.id,
-            bed_number=f"Bed {index + 1}",
-            status="Available",
-            created_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
+    room_specs = [(3, 3), (2, 2)] if bed_count == 5 else [(max(bed_count, 2), bed_count)]
+    beds = []
+    bed_number = 1
+    for room_index, (capacity, room_bed_count) in enumerate(room_specs, start=1):
+        room = Room(
+            floor_id=floor.id,
+            room_number=f"R{room_index}",
+            room_type="Shared",
+            capacity=capacity,
+            amenities=[],
+            gender_policy="Mixed",
+            status=room_status,
         )
-        for index in range(bed_count)
-    ]
+        db.add(room)
+        db.flush()
+        room_beds = [
+            Bed(
+                room_id=room.id,
+                bed_number=f"Bed {bed_number + index}",
+                status="Available",
+                created_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
+            )
+            for index in range(room_bed_count)
+        ]
+        bed_number += room_bed_count
+        beds.extend(room_beds)
     db.add_all(beds)
     db.commit()
     for bed in beds:

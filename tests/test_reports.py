@@ -76,7 +76,7 @@ def create_building(
         floor_id=floor.id,
         room_number="R1",
         room_type="Single",
-        capacity=1,
+        capacity=2,
         amenities=[],
         gender_policy="Mixed",
         status="Occupied" if resident else "Available",
