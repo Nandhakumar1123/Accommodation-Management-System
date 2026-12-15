@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from math import ceil
 
 from sqlalchemy import func, select
@@ -9,6 +9,7 @@ from app.models.maintenance import MaintenanceEvent, MaintenanceRequest
 from app.models.property import Bed, Building, Floor, Room
 from app.models.resident import ResidentProfile
 from app.models.user import User, UserRole
+from app.services.notifications import add_notification, maintenance_recipients
 
 
 class MaintenanceError(Exception):
@@ -98,6 +99,35 @@ def create_request(db: Session, values: dict, actor: User) -> MaintenanceRequest
         db.add(request)
         db.flush()
         _event(db, request.id, actor.id, "Created", new_status="Open")
+        reporter_recipients, staff_recipients = maintenance_recipients(
+            db,
+            reporter_user_id=reporter.user_id,
+            building_id=request.building_id,
+            actor_id=actor.id,
+        )
+        for user_id in reporter_recipients:
+            add_notification(
+                db,
+                user_id=user_id,
+                notification_type="maintenance",
+                title="Maintenance request submitted",
+                message=f"Your maintenance request '{request.title}' was submitted.",
+                related_entity_type="maintenance_request",
+                related_entity_id=request.id,
+            )
+        for user_id in staff_recipients:
+            add_notification(
+                db,
+                user_id=user_id,
+                notification_type="maintenance",
+                title="New maintenance request",
+                message=(
+                    f"{reporter.user.full_name} reported '{request.title}' "
+                    f"at {request.building.name}."
+                ),
+                related_entity_type="maintenance_request",
+                related_entity_id=request.id,
+            )
         _commit(db)
         return get_request(db, request.id)
     except Exception:
@@ -223,6 +253,8 @@ def assign_request(db: Session, request_id: int, assigned_to: int, actor: User, 
         if request.status == "Open":
             request.status = "Assigned"
         _event(db, request.id, actor.id, "Assigned", old_status, request.status, notes)
+        if old_status != request.status:
+            _notify_status_change(db, request, old_status, request.status, actor.id)
         _commit(db)
         return get_request(db, request.id)
     except Exception:
@@ -258,11 +290,39 @@ def update_status(db: Session, request_id: int, next_status: str, resolution_not
             request.resolved_at = None
             request.resolution_notes = None
         _event(db, request.id, actor.id, "Status Changed", old_status, next_status, resolution_notes)
+        _notify_status_change(db, request, old_status, next_status, actor.id)
         _commit(db)
         return get_request(db, request.id)
     except Exception:
         db.rollback()
         raise
+
+
+def _notify_status_change(
+    db: Session,
+    request: MaintenanceRequest,
+    old_status: str,
+    next_status: str,
+    actor_id: int,
+) -> None:
+    reporter_user_id = db.scalar(
+        select(ResidentProfile.user_id).where(ResidentProfile.id == request.reported_by)
+    )
+    recipient_ids = {reporter_user_id} if reporter_user_id is not None else set()
+    if request.assigned_to is not None and request.assigned_to != actor_id:
+        recipient_ids.add(request.assigned_to)
+    for user_id in recipient_ids:
+        add_notification(
+            db,
+            user_id=user_id,
+            notification_type="maintenance",
+            title="Maintenance request status changed",
+            message=(
+                f"'{request.title}' changed from {old_status} to {next_status}."
+            ),
+            related_entity_type="maintenance_request",
+            related_entity_id=request.id,
+        )
 
 
 def list_requests(
@@ -275,6 +335,10 @@ def list_requests(
     status: str | None = None,
     building_id: int | None = None,
     reporter_id: int | None = None,
+    allowed_building_ids: list[int] | None = None,
+    assigned_to_name: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
 ):
     query = select(MaintenanceRequest)
     if category:
@@ -285,8 +349,18 @@ def list_requests(
         query = query.where(MaintenanceRequest.status == status)
     if building_id is not None:
         query = query.where(MaintenanceRequest.building_id == building_id)
+    if allowed_building_ids is not None:
+        query = query.where(MaintenanceRequest.building_id.in_(allowed_building_ids))
     if reporter_id is not None:
         query = query.where(MaintenanceRequest.reported_by == reporter_id)
+    if assigned_to_name:
+        query = query.join(User, MaintenanceRequest.assigned_to == User.id).where(
+            User.full_name.ilike(f"%{assigned_to_name.strip()}%")
+        )
+    if date_from is not None:
+        query = query.where(func.date(MaintenanceRequest.reported_at) >= date_from)
+    if date_to is not None:
+        query = query.where(func.date(MaintenanceRequest.reported_at) <= date_to)
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = db.scalars(
         query.options(

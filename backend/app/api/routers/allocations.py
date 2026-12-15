@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_active_user, require_roles
 from app.database.session import get_db
+from app.models.allocation import Allocation
+from app.models.property import Bed, Floor, Room
 from app.models.resident import ResidentProfile
 from app.models.user import User, UserRole
 from app.schemas.allocation import (
@@ -19,6 +21,7 @@ from app.schemas.allocation import (
     TransferRequest,
 )
 from app.services import allocations as service
+from app.services.billing import assigned_building_ids
 
 router = APIRouter(prefix="/allocations", tags=["allocations"])
 operators = require_roles(UserRole.ADMIN, UserRole.ACCOMMODATION_MANAGER)
@@ -40,12 +43,26 @@ def _resident_profile_id(db: Session, user: User) -> int | None:
     return db.scalar(select(ResidentProfile.id).where(ResidentProfile.user_id == user.id))
 
 
+def _building_for_bed(db: Session, bed_id: int) -> int | None:
+    return db.scalar(select(Floor.building_id).join(Room, Room.floor_id == Floor.id).join(Bed, Bed.room_id == Room.id).where(Bed.id == bed_id))
+
+
+def _building_for_allocation(db: Session, allocation_id: int) -> int | None:
+    return db.scalar(select(Floor.building_id).join(Room, Room.floor_id == Floor.id).join(Bed, Bed.room_id == Room.id).join(Allocation, Allocation.bed_id == Bed.id).where(Allocation.id == allocation_id))
+
+
+def _ensure_scope(db: Session, user: User, building_id: int | None) -> None:
+    if building_id is None or (user.role == UserRole.ACCOMMODATION_MANAGER and building_id not in (assigned_building_ids(db, user) or [])):
+        raise HTTPException(status_code=404, detail="Allocation or building not found")
+
+
 @router.post("", response_model=AllocationOut, status_code=201)
 def create_allocation(
     data: AllocationCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(operators),
 ):
+    _ensure_scope(db, current_user, _building_for_bed(db, data.bed_id))
     return run(service.create_allocation, db, data.model_dump(), current_user.id)
 
 
@@ -59,6 +76,9 @@ def get_available_beds(
     db: Session = Depends(get_db),
     _current_user: User = Depends(operators),
 ):
+    scope = assigned_building_ids(db, _current_user) if _current_user.role == UserRole.ACCOMMODATION_MANAGER else None
+    if _current_user.role == UserRole.ACCOMMODATION_MANAGER and building_id is not None and building_id not in (scope or []):
+        raise HTTPException(status_code=404, detail="Building not found")
     return service.available_beds(
         db,
         resident_id=resident_id,
@@ -66,6 +86,7 @@ def get_available_beds(
         floor_id=floor_id,
         room_id=room_id,
         search=search,
+        allowed_building_ids=scope,
     )
 
 
@@ -80,7 +101,10 @@ def get_resident_history(
         raise HTTPException(status_code=404, detail="Resident profile not found")
     if current_user.role == UserRole.RESIDENT and profile.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Resident profile not found")
-    return service.resident_history(db, resident_id)
+    scope = assigned_building_ids(db, current_user) if current_user.role == UserRole.ACCOMMODATION_MANAGER else None
+    if current_user.role == UserRole.ACCOMMODATION_MANAGER and not service.resident_history(db, resident_id, scope or []):
+        raise HTTPException(status_code=404, detail="Resident profile not found")
+    return service.resident_history(db, resident_id, scope)
 
 
 @router.get("", response_model=AllocationPage)
@@ -99,6 +123,9 @@ def list_allocations(
 ):
     _check_date_range(date_from, date_to)
     own_resident_id = None
+    scope = assigned_building_ids(db, current_user) if current_user.role == UserRole.ACCOMMODATION_MANAGER else None
+    if current_user.role == UserRole.ACCOMMODATION_MANAGER and building_id is not None and building_id not in (scope or []):
+        raise HTTPException(status_code=404, detail="Building not found")
     if current_user.role == UserRole.RESIDENT:
         own_resident_id = _resident_profile_id(db, current_user) or -1
         if resident_id is not None and resident_id != own_resident_id:
@@ -115,6 +142,7 @@ def list_allocations(
         date_from=date_from,
         date_to=date_to,
         own_resident_id=own_resident_id,
+        allowed_building_ids=scope,
     )
 
 
@@ -125,6 +153,8 @@ def get_allocation(
     current_user: User = Depends(get_current_active_user),
 ):
     allocation = run(service.get_allocation, db, allocation_id)
+    if current_user.role == UserRole.ACCOMMODATION_MANAGER:
+        _ensure_scope(db, current_user, _building_for_allocation(db, allocation_id))
     if current_user.role == UserRole.RESIDENT:
         profile_id = _resident_profile_id(db, current_user)
         if profile_id is None or allocation["resident_id"] != profile_id:
@@ -139,6 +169,7 @@ def put_allocation(
     db: Session = Depends(get_db),
     _current_user: User = Depends(operators),
 ):
+    _ensure_scope(db, _current_user, _building_for_allocation(db, allocation_id))
     return run(service.update_allocation, db, allocation_id, data.model_dump(exclude_unset=True))
 
 
@@ -149,6 +180,7 @@ def checkout(
     db: Session = Depends(get_db),
     _current_user: User = Depends(operators),
 ):
+    _ensure_scope(db, _current_user, _building_for_allocation(db, allocation_id))
     return run(service.checkout_allocation, db, allocation_id, data.actual_check_out_date, data.allocation_notes)
 
 
@@ -159,4 +191,6 @@ def transfer(
     db: Session = Depends(get_db),
     current_user: User = Depends(operators),
 ):
+    _ensure_scope(db, current_user, _building_for_allocation(db, allocation_id))
+    _ensure_scope(db, current_user, _building_for_bed(db, data.new_bed_id))
     return run(service.transfer_allocation, db, allocation_id, data.model_dump(), current_user.id)

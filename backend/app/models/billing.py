@@ -45,12 +45,17 @@ class RentConfiguration(Base):
     monthly_rent: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     effective_from: Mapped[date] = mapped_column(Date, nullable=False)
     effective_until: Mapped[date | None] = mapped_column(Date)
+    is_active: Mapped[bool] = mapped_column(default=True, server_default=text("true"), nullable=False)
+    created_by: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
     building = relationship("Building")
+    creator = relationship("User", foreign_keys=[created_by])
 
 
 class ResidentCharge(Base):
@@ -64,9 +69,13 @@ class ResidentCharge(Base):
         CheckConstraint("amount > 0", name="ck_resident_charges_amount_positive"),
         CheckConstraint("billing_month BETWEEN 1 AND 12", name="ck_resident_charges_billing_month"),
         CheckConstraint("billing_year BETWEEN 2000 AND 9999", name="ck_resident_charges_billing_year"),
+        CheckConstraint(
+            "status IN ('Pending', 'Partially Paid', 'Paid', 'Overdue')",
+            name="ck_resident_charges_status",
+        ),
         Index(
             "uq_resident_charges_monthly_rent",
-            "resident_id",
+            "allocation_id",
             "billing_year",
             "billing_month",
             unique=True,
@@ -75,6 +84,7 @@ class ResidentCharge(Base):
         ),
         Index("ix_resident_charges_period", "billing_year", "billing_month"),
         Index("ix_resident_charges_resident_period", "resident_id", "billing_year", "billing_month"),
+        Index("ix_resident_charges_due_status", "due_date", "status"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -90,15 +100,21 @@ class ResidentCharge(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     billing_month: Mapped[int] = mapped_column(Integer, nullable=False)
     billing_year: Mapped[int] = mapped_column(Integer, nullable=False)
+    due_date: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="Pending", server_default="Pending")
     rent_rate_snapshot: Mapped[list | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
     created_by: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
     resident = relationship("ResidentProfile")
     allocation = relationship("Allocation")
     creator = relationship("User", foreign_keys=[created_by])
+    payment_allocations = relationship("PaymentAllocation", back_populates="charge")
 
 
 class Payment(Base):
@@ -123,6 +139,7 @@ class Payment(Base):
     payment_date: Mapped[date] = mapped_column(Date, nullable=False)
     payment_method: Mapped[str] = mapped_column(String(30), nullable=False)
     reference_number: Mapped[str | None] = mapped_column(String(100))
+    notes: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="Completed", server_default="Completed")
     recorded_by: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
@@ -131,3 +148,49 @@ class Payment(Base):
 
     resident = relationship("ResidentProfile")
     recorder = relationship("User", foreign_keys=[recorded_by])
+    allocations = relationship("PaymentAllocation", back_populates="payment", cascade="all, delete-orphan")
+
+
+class PaymentAllocation(Base):
+    __tablename__ = "payment_allocations"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_payment_allocations_amount_positive"),
+        UniqueConstraint("payment_id", "charge_id", name="uq_payment_allocations_payment_charge"),
+        Index("ix_payment_allocations_charge_id", "charge_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payment_id: Mapped[int] = mapped_column(
+        ForeignKey("payments.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    charge_id: Mapped[int] = mapped_column(
+        ForeignKey("resident_charges.id", ondelete="RESTRICT"), nullable=False
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+
+    payment = relationship("Payment", back_populates="allocations")
+    charge = relationship("ResidentCharge", back_populates="payment_allocations")
+
+
+class BuildingBillingAssignment(Base):
+    __tablename__ = "building_billing_assignments"
+    __table_args__ = (
+        UniqueConstraint("manager_id", "building_id", name="uq_building_billing_assignments_manager_building"),
+        Index("ix_building_billing_assignments_building_id", "building_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    manager_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    building_id: Mapped[int] = mapped_column(
+        ForeignKey("buildings.id", ondelete="RESTRICT"), nullable=False
+    )
+    assigned_by: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    manager = relationship("User", foreign_keys=[manager_id])
+    building = relationship("Building")
+    assigner = relationship("User", foreign_keys=[assigned_by])
