@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.core.security import create_access_token
 from datetime import date
 
-from app.models import Bed, Building, Floor, ResidentProfile, Room, User, UserRole
+from app.models import Bed, Building, BuildingBillingAssignment, Floor, ResidentProfile, Room, User, UserRole
 
 
 def make_user(db: Session, role: UserRole, name: str) -> User:
@@ -49,6 +49,12 @@ def make_location(db: Session):
     return building, floor, room, bed
 
 
+def assign_manager(db, manager, *buildings):
+    for building in buildings:
+        db.add(BuildingBillingAssignment(manager_id=manager.id, building_id=building.id, assigned_by=manager.id))
+    db.commit()
+
+
 def headers(user: User):
     return {"Authorization": f"Bearer {create_access_token(user.id)}"}
 
@@ -80,6 +86,8 @@ def test_resident_creates_request_and_event_history_is_saved(client: TestClient,
     assert body["room_number"] == room.room_number
     assert body["bed_number"] == bed.bed_number
     assert [event["event_type"] for event in body["history"]] == ["Created"]
+    notifications = client.get("/api/notifications", headers=headers(resident.user)).json()
+    assert [item["title"] for item in notifications["items"]] == ["Maintenance request submitted"]
 
 
 def test_resident_cannot_read_another_residents_request(client: TestClient, database_session: Session):
@@ -97,6 +105,7 @@ def test_manager_filters_and_paginates_all_authorized_requests(client: TestClien
     manager = make_user(database_session, UserRole.ACCOMMODATION_MANAGER, "Manager User")
     residents = [make_resident(database_session, f"Resident {index}") for index in range(3)]
     building, _, room, _ = make_location(database_session)
+    assign_manager(database_session, manager, building)
     for index, resident in enumerate(residents):
         response = client.post("/api/maintenance", headers=headers(manager), json=request_body(
             building, room, reported_by=resident.id, category="Electrical" if index == 0 else "Plumbing"
@@ -117,6 +126,7 @@ def test_room_and_bed_must_match_the_selected_building_hierarchy(client: TestCli
     resident = make_resident(database_session, "Resident One")
     first, _, first_room, first_bed = make_location(database_session)
     second, _, second_room, second_bed = make_location(database_session)
+    assign_manager(database_session, manager, first, second)
     bad_room = client.post("/api/maintenance", headers=headers(manager), json=request_body(first, second_room, reported_by=resident.id))
     bad_bed = client.post("/api/maintenance", headers=headers(manager), json=request_body(first, first_room, second_bed, reported_by=resident.id))
     bad_bed_room = client.post("/api/maintenance", headers=headers(manager), json=request_body(first, first_room, first_bed, reported_by=resident.id, bed_id=second_bed.id))
@@ -130,6 +140,7 @@ def test_resident_cannot_assign_and_assignee_must_be_manager_or_admin(client: Te
     manager = make_user(database_session, UserRole.ACCOMMODATION_MANAGER, "Manager User")
     resident = make_resident(database_session, "Resident One")
     building, _, _, _ = make_location(database_session)
+    assign_manager(database_session, manager, building)
     created = client.post("/api/maintenance", headers=headers(resident.user), json=request_body(building)).json()
 
     denied = client.patch(f"/api/maintenance/{created['id']}/assign", headers=headers(resident.user), json={"assigned_to": manager.id})
@@ -148,6 +159,7 @@ def test_invalid_transitions_and_resolution_notes_are_enforced(client: TestClien
     manager = make_user(database_session, UserRole.ACCOMMODATION_MANAGER, "Manager User")
     resident = make_resident(database_session, "Resident One")
     building, _, _, _ = make_location(database_session)
+    assign_manager(database_session, manager, building)
     created = client.post("/api/maintenance", headers=headers(resident.user), json=request_body(building)).json()
 
     invalid = client.patch(f"/api/maintenance/{created['id']}/status", headers=headers(manager), json={"status": "In Progress"})

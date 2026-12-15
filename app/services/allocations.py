@@ -9,6 +9,7 @@ from app.models.allocation import Allocation
 from app.models.property import Bed, Building, Floor, Room
 from app.models.resident import ResidentProfile
 from app.models.user import User, UserRole
+from app.services.notifications import add_notification
 
 
 class AllocationError(Exception):
@@ -57,7 +58,7 @@ def _lock_bed(db: Session, bed_id: int) -> Bed:
     return bed
 
 
-def _gender_allowed(gender: str, policy: str) -> bool:
+def gender_allowed(gender: str, policy: str) -> bool:
     normalized_gender = gender.strip().casefold()
     normalized_policy = policy.strip().casefold()
     male_values = {"male", "man", "m"}
@@ -90,7 +91,7 @@ def _validate_bed(db: Session, bed: Bed, resident: ResidentProfile) -> Room:
     building = db.get(Building, floor.building_id)
     if building is None or building.status != "Active":
         raise AllocationError("Bed must belong to an active building hierarchy", 409)
-    if not _gender_allowed(resident.gender, room.gender_policy):
+    if not gender_allowed(resident.gender, room.gender_policy):
         raise AllocationError("Resident gender does not match the room gender policy", 409)
     active = db.scalar(
         select(Allocation.id).where(Allocation.bed_id == bed.id, Allocation.status == "Active").limit(1)
@@ -135,6 +136,43 @@ def _commit(db: Session) -> None:
         raise AllocationError("Allocation conflicts with an active bed or resident allocation", 409) from error
 
 
+def _location_text(db: Session, bed_id: int) -> str:
+    bed = db.get(Bed, bed_id)
+    room = db.get(Room, bed.room_id) if bed else None
+    floor = db.get(Floor, room.floor_id) if room else None
+    building = db.get(Building, floor.building_id) if floor else None
+    if bed is None or room is None or floor is None or building is None:
+        return "the assigned accommodation"
+    return (
+        f"{building.name}, {floor.floor_name}, room {room.room_number}, "
+        f"bed {bed.bed_number}"
+    )
+
+
+def _notify_allocation(
+    db: Session,
+    allocation: Allocation,
+    *,
+    title: str,
+    message: str,
+) -> None:
+    user_id = db.scalar(
+        select(ResidentProfile.user_id).where(
+            ResidentProfile.id == allocation.resident_id
+        )
+    )
+    if user_id is not None:
+        add_notification(
+            db,
+            user_id=user_id,
+            notification_type="allocation",
+            title=title,
+            message=message,
+            related_entity_type="allocation",
+            related_entity_id=allocation.id,
+        )
+
+
 def create_allocation(db: Session, values: dict, allocated_by: int) -> dict:
     try:
         resident = _ensure_resident(db, values["resident_id"], lock=True)
@@ -150,6 +188,21 @@ def create_allocation(db: Session, values: dict, allocated_by: int) -> dict:
         allocation = Allocation(**values, allocated_by=allocated_by, status="Active")
         bed.status = "Occupied"
         db.add(allocation)
+        db.flush()
+        _notify_allocation(
+            db,
+            allocation,
+            title=(
+                "Check-in recorded"
+                if allocation.check_in_date <= date.today()
+                else "New accommodation allocation"
+            ),
+            message=(
+                f"Your accommodation is {_location_text(db, bed.id)}. "
+                f"Check-in date: {allocation.check_in_date}; expected check-out: "
+                f"{allocation.expected_check_out_date}."
+            ),
+        )
         _commit(db)
         return _format(_get_allocation(db, allocation.id))
     except Exception:
@@ -162,12 +215,30 @@ def update_allocation(db: Session, allocation_id: int, values: dict) -> dict:
         allocation = _get_allocation(db, allocation_id, lock=True)
         if allocation.status != "Active":
             raise AllocationError("Only active allocations can be updated", 409)
+        changed = (
+            "expected_check_out_date" in values
+            and values["expected_check_out_date"] is not None
+            and values["expected_check_out_date"] != allocation.expected_check_out_date
+        ) or (
+            "allocation_notes" in values
+            and values["allocation_notes"] != allocation.allocation_notes
+        )
         if "expected_check_out_date" in values and values["expected_check_out_date"] is not None:
             if values["expected_check_out_date"] < allocation.check_in_date:
                 raise AllocationError("Expected check-out cannot be earlier than check-in", 422)
             allocation.expected_check_out_date = values["expected_check_out_date"]
         if "allocation_notes" in values:
             allocation.allocation_notes = values["allocation_notes"]
+        if changed:
+            _notify_allocation(
+                db,
+                allocation,
+                title="Allocation updated",
+                message=(
+                    f"Your allocation at {_location_text(db, allocation.bed_id)} was updated. "
+                    f"Expected check-out: {allocation.expected_check_out_date}."
+                ),
+            )
         _commit(db)
         return _format(_get_allocation(db, allocation_id))
     except Exception:
@@ -188,6 +259,15 @@ def checkout_allocation(db: Session, allocation_id: int, actual_date: date, note
         if notes:
             allocation.allocation_notes = f"{allocation.allocation_notes or ''}\n{notes}".strip()
         bed.status = "Available"
+        _notify_allocation(
+            db,
+            allocation,
+            title="Check-out recorded",
+            message=(
+                f"Your check-out from {_location_text(db, bed.id)} was recorded "
+                f"for {actual_date}."
+            ),
+        )
         _commit(db)
         return _format(_get_allocation(db, allocation_id))
     except Exception:
@@ -230,6 +310,17 @@ def transfer_allocation(db: Session, allocation_id: int, values: dict, allocated
             transferred_from_id=previous.id,
         )
         db.add(replacement)
+        db.flush()
+        _notify_allocation(
+            db,
+            replacement,
+            title="Accommodation transfer completed",
+            message=(
+                f"Your accommodation was transferred to "
+                f"{_location_text(db, new_bed.id)} effective "
+                f"{replacement.check_in_date}."
+            ),
+        )
         _commit(db)
         return _format(_get_allocation(db, replacement.id))
     except Exception:
@@ -262,6 +353,7 @@ def list_allocations(
     date_from: date | None = None,
     date_to: date | None = None,
     own_resident_id: int | None = None,
+    allowed_building_ids: list[int] | None = None,
 ) -> dict:
     query = _allocation_query()
     if building_id is not None:
@@ -280,6 +372,8 @@ def list_allocations(
         query = query.where(Allocation.check_in_date <= date_to)
     if own_resident_id is not None:
         query = query.where(Allocation.resident_id == own_resident_id)
+    if allowed_building_ids is not None:
+        query = query.where(Building.id.in_(allowed_building_ids))
 
     count_query = select(func.count()).select_from(query.order_by(None).subquery())
     total = db.scalar(count_query) or 0
@@ -301,8 +395,11 @@ def get_allocation(db: Session, allocation_id: int) -> dict:
     return _format(_get_allocation(db, allocation_id))
 
 
-def resident_history(db: Session, resident_id: int) -> list[dict]:
-    query = _allocation_query().where(Allocation.resident_id == resident_id).order_by(
+def resident_history(db: Session, resident_id: int, allowed_building_ids: list[int] | None = None) -> list[dict]:
+    query = _allocation_query().where(Allocation.resident_id == resident_id)
+    if allowed_building_ids is not None:
+        query = query.where(Building.id.in_(allowed_building_ids))
+    query = query.order_by(
         Allocation.check_in_date.desc(), Allocation.id.desc()
     )
     return [_format(item) for item in db.scalars(query).unique().all()]
@@ -316,6 +413,7 @@ def available_beds(
     floor_id: int | None = None,
     room_id: int | None = None,
     search: str | None = None,
+    allowed_building_ids: list[int] | None = None,
 ) -> list[dict]:
     resident = _ensure_resident(db, resident_id) if resident_id is not None else None
     active_alloc = select(Allocation.id).where(
@@ -342,6 +440,8 @@ def available_beds(
         query = query.where(Floor.id == floor_id)
     if room_id is not None:
         query = query.where(Room.id == room_id)
+    if allowed_building_ids is not None:
+        query = query.where(Building.id.in_(allowed_building_ids))
     if search:
         term = f"%{search.strip()}%"
         query = query.where(
@@ -357,7 +457,7 @@ def available_beds(
             continue
         if room.gender_policy.strip().casefold() not in {"male", "female", "mixed", "unrestricted"}:
             continue
-        if resident is not None and not _gender_allowed(resident.gender, room.gender_policy):
+        if resident is not None and not gender_allowed(resident.gender, room.gender_policy):
             continue
         result.append({
             "bed_id": bed.id,

@@ -43,6 +43,7 @@ def get_current_active_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account is inactive",
         )
+    database.info["audit_actor_id"] = user.id
     return user
 
 

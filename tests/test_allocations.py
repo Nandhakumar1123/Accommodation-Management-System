@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.security import create_access_token
-from app.models import Allocation, Bed, Building, Floor, ResidentProfile, Room, User, UserRole
+from app.models import Allocation, Bed, Building, BuildingBillingAssignment, Floor, ResidentProfile, Room, User, UserRole
 
 
 def make_user(db: Session, role: UserRole, label: str) -> User:
@@ -56,6 +56,11 @@ def make_room(db: Session, *, gender_policy="Mixed", status="Available", capacit
     return building, floor, room, beds
 
 
+def assign_manager(db, manager, building):
+    db.add(BuildingBillingAssignment(manager_id=manager.id, building_id=building.id, assigned_by=manager.id))
+    db.commit()
+
+
 def auth(user: User):
     return {"Authorization": f"Bearer {create_access_token(user.id)}"}
 
@@ -92,12 +97,15 @@ def test_create_allocation_and_available_beds(client, database_session):
     available = client.get("/api/allocations/available-beds", headers=auth(admin))
     assert available.status_code == 200
     assert [item["bed_id"] for item in available.json()] == [beds[1].id]
+    notifications = client.get("/api/notifications", headers=auth(resident.user)).json()
+    assert [item["title"] for item in notifications["items"]] == ["Check-in recorded"]
 
 
 def test_active_bed_and_resident_constraints(client, database_session):
     manager = make_user(database_session, UserRole.ACCOMMODATION_MANAGER, "Manager User")
     resident = make_resident(database_session, "Resident One")
-    _, _, _, beds = make_room(database_session)
+    building, _, _, beds = make_room(database_session)
+    assign_manager(database_session, manager, building)
     assert allocate(client, manager, resident, beds[0]).status_code == 201
     assert allocate(client, manager, make_resident(database_session, "Resident Two"), beds[0]).status_code == 409
     assert allocate(client, manager, resident, beds[1]).status_code == 409

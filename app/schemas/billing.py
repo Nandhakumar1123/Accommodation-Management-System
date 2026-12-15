@@ -48,6 +48,8 @@ class RentConfigurationOut(BaseModel):
     monthly_rent: Decimal
     effective_from: date
     effective_until: date | None
+    is_active: bool
+    created_by: int
     created_at: datetime
     updated_at: datetime
 
@@ -70,6 +72,7 @@ class ResidentChargeCreate(BaseModel):
     amount: PositiveMoney | None = None
     billing_month: int = Field(ge=1, le=12)
     billing_year: int = Field(ge=2000, le=9999)
+    due_date: date | None = None
 
     @field_validator("description")
     @classmethod
@@ -104,9 +107,14 @@ class ResidentChargeOut(BaseModel):
     amount: Decimal
     billing_month: int
     billing_year: int
+    due_date: date
+    status: Literal["Pending", "Partially Paid", "Paid", "Overdue"]
+    amount_paid: Decimal
+    outstanding_amount: Decimal
     rent_rate_snapshot: list[dict] | None
     created_by: int
     created_at: datetime
+    updated_at: datetime
 
 
 class ResidentChargePage(BaseModel):
@@ -120,11 +128,13 @@ class ResidentChargePage(BaseModel):
 class PaymentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     resident_id: int = Field(gt=0)
+    charge_id: int | None = Field(default=None, gt=0)
     amount: PositiveMoney
     payment_date: date = Field(default_factory=date.today)
     payment_method: PaymentMethod
     reference_number: str | None = Field(default=None, max_length=100)
     status: PaymentStatus = "Completed"
+    notes: str | None = Field(default=None, max_length=2000)
 
     @field_validator("reference_number")
     @classmethod
@@ -133,6 +143,19 @@ class PaymentCreate(BaseModel):
             return None
         value = value.strip()
         return value or None
+
+    @field_validator("notes")
+    @classmethod
+    def trim_notes(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+
+class PaymentAllocationOut(BaseModel):
+    charge_id: int
+    amount: Decimal
 
 
 class PaymentOut(BaseModel):
@@ -143,7 +166,9 @@ class PaymentOut(BaseModel):
     payment_date: date
     payment_method: PaymentMethod
     reference_number: str | None
+    notes: str | None
     status: PaymentStatus
+    allocations: list[PaymentAllocationOut]
     recorded_by: int
     created_at: datetime
 
@@ -167,6 +192,7 @@ class ResidentStatement(BaseModel):
     total_billed: Decimal
     total_completed_payments: Decimal
     outstanding_balance: Decimal
+    overdue_amount: Decimal
 
 
 class BillingSummary(BaseModel):
@@ -177,3 +203,44 @@ class BillingSummary(BaseModel):
     total_completed_payments: Decimal
     outstanding_balance: Decimal
     residents_with_balance: int
+    overdue_amount: Decimal
+
+
+class RentGenerationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    billing_month: int = Field(ge=1, le=12)
+    billing_year: int = Field(ge=2000, le=9999)
+    building_id: int | None = Field(default=None, gt=0)
+
+
+class RentGenerationResult(BaseModel):
+    billing_month: int
+    billing_year: int
+    created_count: int
+    skipped_count: int
+    failed_count: int
+    charges: list[ResidentChargeOut]
+    errors: list[str]
+
+
+class BuildingBillingAssignmentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    manager_id: int = Field(gt=0)
+    building_id: int = Field(gt=0)
+
+
+class BuildingBillingAssignmentOut(BaseModel):
+    id: int
+    manager_id: int
+    manager_name: str
+    manager_email: str
+    building_id: int
+    building_name: str
+    assigned_by: int
+    created_at: datetime
+
+
+class BillingManagerOut(BaseModel):
+    id: int
+    full_name: str
+    email: str

@@ -47,6 +47,22 @@ class ResidentInput(BaseModel):
 
 class ResidentCreate(ResidentInput):
     user_id: int = Field(gt=0)
+    building_id: int | None = Field(default=None, gt=0)
+
+
+class ResidentOnboardingAssignmentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: int = Field(gt=0)
+    building_id: int = Field(gt=0)
+
+
+class ResidentOnboardingAssignmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int
+    building_id: int
+    assigned_by: int
+    created_at: datetime
 
 
 class ResidentUpdate(ResidentInput):
