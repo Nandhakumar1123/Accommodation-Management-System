@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import get_current_active_user, require_roles
 from app.database.session import get_db
 from app.models.resident import ResidentProfile
+from app.models.allocation import Allocation
+from app.models.property import Bed, Building, Floor, Room
 from app.models.user import User, UserRole
 from app.schemas.maintenance import (
     MaintenanceAssign,
@@ -43,6 +45,32 @@ def _check_request(db: Session, user: User, request_id: int) -> dict:
     item = run(service.get_request, db, request_id)
     _check_building(db, user, item["building_id"])
     return item
+
+
+@router.get("/my-location")
+def my_location(db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    if current_user.role != UserRole.RESIDENT:
+        raise HTTPException(status_code=403, detail="This endpoint is available to Residents only")
+    profile = db.scalar(select(ResidentProfile).where(ResidentProfile.user_id == current_user.id))
+    if profile is None or profile.status != "Active":
+        return {"available": False, "message": "Your Resident profile is not available. Please ask accommodation staff to complete onboarding."}
+    row = db.execute(
+        select(Building, Floor, Room, Bed)
+        .join(Floor, Floor.building_id == Building.id)
+        .join(Room, Room.floor_id == Floor.id)
+        .join(Bed, Bed.room_id == Room.id)
+        .join(Allocation, Allocation.bed_id == Bed.id)
+        .where(Allocation.resident_id == profile.id, Allocation.status == "Active")
+        .limit(1)
+    ).first()
+    if row is None:
+        return {"available": False, "message": "Your accommodation assignment is not available. Please ask accommodation staff to complete onboarding."}
+    building, floor, room, bed = row
+    return {"available": True,
+            "building": {"id": building.id, "name": building.name},
+            "floor": {"id": floor.id, "name": floor.floor_name},
+            "room": {"id": room.id, "number": room.room_number},
+            "bed": {"id": bed.id, "number": bed.bed_number}}
 
 
 @router.post("", response_model=MaintenanceOut, status_code=201)
@@ -140,6 +168,8 @@ def patch_request(
     current_user: User = Depends(get_current_active_user),
 ):
     _check_request(db, current_user, request_id)
+    if current_user.role == UserRole.ACCOMMODATION_MANAGER and data.building_id is not None:
+        _check_building(db, current_user, data.building_id)
     return run(service.update_request, db, request_id, data.model_dump(exclude_unset=True), current_user)
 
 

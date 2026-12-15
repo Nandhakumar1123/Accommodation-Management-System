@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models.maintenance import MaintenanceEvent, MaintenanceRequest
+from app.models.allocation import Allocation
 from app.models.property import Bed, Building, Floor, Room
 from app.models.resident import ResidentProfile
 from app.models.user import User, UserRole
@@ -75,6 +76,23 @@ def create_request(db: Session, values: dict, actor: User) -> MaintenanceRequest
                 raise MaintenanceError("An active resident profile is required to report maintenance", 403)
             if values.get("reported_by") not in (None, reporter.id):
                 raise MaintenanceError("Residents can only report maintenance for themselves", 403)
+            allocation = db.scalar(
+                select(Allocation).where(Allocation.resident_id == reporter.id, Allocation.status == "Active")
+                .order_by(Allocation.id.desc()).limit(1)
+            )
+            if allocation is None:
+                raise MaintenanceError("An active accommodation allocation is required to report maintenance", 403)
+            assigned_bed = db.get(Bed, allocation.bed_id)
+            assigned_room = db.get(Room, assigned_bed.room_id) if assigned_bed else None
+            assigned_floor = db.get(Floor, assigned_room.floor_id) if assigned_room else None
+            if assigned_bed is None or assigned_room is None or assigned_floor is None:
+                raise MaintenanceError("Your accommodation assignment is incomplete; contact accommodation staff", 409)
+            if values["building_id"] != assigned_floor.building_id:
+                raise MaintenanceError("Residents can only report issues in their assigned building", 403)
+            if values.get("room_id") not in (None, assigned_room.id):
+                raise MaintenanceError("Residents can only report issues in their assigned room", 403)
+            if values.get("bed_id") not in (None, assigned_bed.id):
+                raise MaintenanceError("Residents can only report issues for their assigned bed", 403)
             reported_by = reporter.id
         else:
             reported_by = values.get("reported_by")
@@ -216,6 +234,8 @@ def update_request(db: Session, request_id: int, values: dict, actor: User) -> d
                 raise MaintenanceError("Maintenance request not found", 404)
             if request.status != "Open":
                 raise MaintenanceError("Residents can only edit open requests", 409)
+            if {"building_id", "room_id", "bed_id"}.intersection(values):
+                raise MaintenanceError("Residents cannot change the location of a maintenance request", 403)
         elif actor.role not in (UserRole.ADMIN, UserRole.ACCOMMODATION_MANAGER):
             raise MaintenanceError("Insufficient permissions", 403)
 

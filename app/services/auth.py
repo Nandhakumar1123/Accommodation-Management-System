@@ -30,6 +30,7 @@ def register_resident(
     *,
     full_name: str,
     email: str,
+    mobile_number: str,
     password: str,
 ) -> User:
     if get_user_by_email(database, email) is not None:
@@ -38,6 +39,7 @@ def register_resident(
     user = User(
         full_name=full_name,
         email=email,
+        mobile_number=mobile_number,
         hashed_password=hash_password(password),
         role=UserRole.RESIDENT,
         is_active=True,

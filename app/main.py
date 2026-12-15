@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routers import allocations, audit, auth, billing, health, maintenance, notifications, occupancy, properties, recommendations, reports, residents, search
+from app.api.routers import allocations, audit, auth, billing, health, maintenance, notifications, occupancy, properties, recommendations, reports, residents, search, users
 from app.core.config import settings
 
 app = FastAPI(title=settings.app_name)
@@ -18,6 +18,7 @@ app.include_router(health.router, prefix=settings.api_prefix)
 app.include_router(auth.router, prefix=settings.api_prefix)
 app.include_router(properties.router, prefix=settings.api_prefix)
 app.include_router(residents.router, prefix=settings.api_prefix)
+app.include_router(users.router, prefix=settings.api_prefix)
 app.include_router(allocations.router, prefix=settings.api_prefix)
 app.include_router(maintenance.router, prefix=settings.api_prefix)
 app.include_router(billing.router, prefix=settings.api_prefix)
