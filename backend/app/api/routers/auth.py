@@ -38,6 +38,7 @@ def register(
             database,
             full_name=request.full_name,
             email=str(request.email),
+            mobile_number=request.mobile_number,
             password=request.password,
         )
     except DuplicateEmailError as error:

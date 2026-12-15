@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.security import hash_password
 from app.models.user import User, UserRole
 from app.repositories.users import get_user_by_email
-from app.schemas.auth import RegisterRequest
+from app.schemas.auth import AccountIdentity
 
 _ADMIN_BOOTSTRAP_LOCK_KEY = 0x4E45435441524144
 
@@ -25,7 +25,7 @@ def provision_first_admin(
     email: str,
     password: str,
 ) -> User:
-    request = RegisterRequest.model_validate(
+    request = AccountIdentity.model_validate(
         {"full_name": full_name, "email": email, "password": password}
     )
 

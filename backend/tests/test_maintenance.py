@@ -5,6 +5,7 @@ from app.core.security import create_access_token
 from datetime import date
 
 from app.models import Bed, Building, BuildingBillingAssignment, Floor, ResidentProfile, Room, User, UserRole
+from app.models import Allocation
 
 
 def make_user(db: Session, role: UserRole, name: str) -> User:
@@ -59,6 +60,13 @@ def headers(user: User):
     return {"Authorization": f"Bearer {create_access_token(user.id)}"}
 
 
+def allocate(db, resident, building, room, bed):
+    db.add(Allocation(resident_id=resident.id, bed_id=bed.id, check_in_date=date(2025,1,1),
+                      expected_check_out_date=date(2027,1,1), status="Active", allocated_by=resident.user_id))
+    bed.status = "Occupied"
+    db.commit()
+
+
 def request_body(building, room=None, bed=None, **changes):
     body = {
         "title": "Leaking tap",
@@ -76,6 +84,7 @@ def request_body(building, room=None, bed=None, **changes):
 def test_resident_creates_request_and_event_history_is_saved(client: TestClient, database_session: Session):
     resident = make_resident(database_session, "Resident One")
     building, _, room, bed = make_location(database_session)
+    allocate(database_session, resident, building, room, bed)
     response = client.post("/api/maintenance", headers=headers(resident.user), json=request_body(building, room, bed))
 
     assert response.status_code == 201
@@ -90,10 +99,46 @@ def test_resident_creates_request_and_event_history_is_saved(client: TestClient,
     assert [item["title"] for item in notifications["items"]] == ["Maintenance request submitted"]
 
 
+def test_resident_location_is_derived_from_active_allocation(client: TestClient, database_session: Session):
+    resident = make_resident(database_session, "Resident Location")
+    building, floor, room, bed = make_location(database_session)
+    allocate(database_session, resident, building, room, bed)
+    response = client.get("/api/maintenance/my-location", headers=headers(resident.user))
+    assert response.status_code == 200
+    assert response.json() == {
+        "available": True,
+        "building": {"id": building.id, "name": building.name},
+        "floor": {"id": floor.id, "name": floor.floor_name},
+        "room": {"id": room.id, "number": room.room_number},
+        "bed": {"id": bed.id, "number": bed.bed_number},
+    }
+
+
+def test_resident_without_allocation_cannot_report_an_issue(client: TestClient, database_session: Session):
+    resident = make_resident(database_session, "Unassigned Resident")
+    building, _, room, _ = make_location(database_session)
+    location = client.get("/api/maintenance/my-location", headers=headers(resident.user))
+    response = client.post("/api/maintenance", headers=headers(resident.user), json=request_body(building, room))
+    assert location.status_code == 200
+    assert location.json()["available"] is False
+    assert "onboarding" in location.json()["message"].lower()
+    assert response.status_code == 403
+
+
+def test_resident_cannot_report_another_building(client: TestClient, database_session: Session):
+    resident = make_resident(database_session, "Scoped Resident")
+    building, _, room, bed = make_location(database_session)
+    other_building, _, other_room, _ = make_location(database_session)
+    allocate(database_session, resident, building, room, bed)
+    response = client.post("/api/maintenance", headers=headers(resident.user), json=request_body(other_building, other_room))
+    assert response.status_code == 403
+
+
 def test_resident_cannot_read_another_residents_request(client: TestClient, database_session: Session):
     resident = make_resident(database_session, "Resident One")
     other = make_resident(database_session, "Resident Two")
-    building, _, room, _ = make_location(database_session)
+    building, _, room, bed = make_location(database_session)
+    allocate(database_session, other, building, room, bed)
     created = client.post("/api/maintenance", headers=headers(other.user), json=request_body(building, room)).json()
 
     assert client.get(f"/api/maintenance/{created['id']}", headers=headers(resident.user)).status_code == 404
@@ -139,7 +184,8 @@ def test_resident_cannot_assign_and_assignee_must_be_manager_or_admin(client: Te
     admin = make_user(database_session, UserRole.ADMIN, "Admin User")
     manager = make_user(database_session, UserRole.ACCOMMODATION_MANAGER, "Manager User")
     resident = make_resident(database_session, "Resident One")
-    building, _, _, _ = make_location(database_session)
+    building, _, room, bed = make_location(database_session)
+    allocate(database_session, resident, building, room, bed)
     assign_manager(database_session, manager, building)
     created = client.post("/api/maintenance", headers=headers(resident.user), json=request_body(building)).json()
 
@@ -158,7 +204,8 @@ def test_invalid_transitions_and_resolution_notes_are_enforced(client: TestClien
     admin = make_user(database_session, UserRole.ADMIN, "Admin User")
     manager = make_user(database_session, UserRole.ACCOMMODATION_MANAGER, "Manager User")
     resident = make_resident(database_session, "Resident One")
-    building, _, _, _ = make_location(database_session)
+    building, _, room, bed = make_location(database_session)
+    allocate(database_session, resident, building, room, bed)
     assign_manager(database_session, manager, building)
     created = client.post("/api/maintenance", headers=headers(resident.user), json=request_body(building)).json()
 

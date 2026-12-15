@@ -22,6 +22,7 @@ def registration_payload(email: str = "resident@example.com") -> dict[str, str]:
     return {
         "full_name": "Sample Resident",
         "email": email,
+        "mobile_number": "+1 202-555-0142",
         "password": "Correct-Horse-Battery-42",
     }
 
@@ -36,6 +37,7 @@ def test_registration_creates_resident_and_hashes_password(
     body = response.json()
     assert body["email"] == "resident@example.com"
     assert body["role"] == UserRole.RESIDENT.value
+    assert body["mobile_number"] == registration_payload()["mobile_number"]
     assert "hashed_password" not in body
     assert "password" not in body
 
