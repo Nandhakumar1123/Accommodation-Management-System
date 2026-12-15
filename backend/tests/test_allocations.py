@@ -227,7 +227,7 @@ def test_resident_only_reads_own_allocations_and_cannot_mutate(client, database_
 
 def test_room_capacity_overflow_is_not_available(client, database_session):
     admin = make_user(database_session, UserRole.ADMIN, "Admin User")
-    _, _, _, _ = make_room(database_session, capacity=1, bed_count=2)
+    _, _, _, _ = make_room(database_session, capacity=2, bed_count=3)
     response = client.get("/api/allocations/available-beds", headers=auth(admin))
     assert response.status_code == 200
     assert response.json() == []

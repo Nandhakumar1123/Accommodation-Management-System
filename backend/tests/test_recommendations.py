@@ -188,7 +188,7 @@ def test_occupied_maintenance_inactive_and_over_capacity_beds_are_excluded(
         database_session, "Maintenance Room", room_status="Under Maintenance"
     )
     _, _, _, over_capacity_beds = create_location(
-        database_session, "Over Capacity", capacity=1, bed_count=2
+        database_session, "Over Capacity", capacity=2, bed_count=3
     )
     database_session.commit()
 

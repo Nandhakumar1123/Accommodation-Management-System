@@ -154,7 +154,7 @@ def patch_bed(ident: int, data: BedUpdate, db: Session=Depends(get_db), current_
     require_entity_access(db,current_user,Bed,ident); return run(service.update, db, Bed, ident, data.model_dump(exclude_unset=True))
 
 @router.delete("/beds/{ident}", status_code=204)
-def remove_bed(ident: int, db: Session=Depends(get_db), _=Depends(admin)): run(service.delete, db, Bed, ident); return Response(status_code=204)
+def remove_bed(ident: int, db: Session=Depends(get_db), _=Depends(admin)): run(service.delete_bed, db, ident); return Response(status_code=204)
 
 @router.get("/hierarchy")
 def hierarchy(db: Session=Depends(get_db), current_user: User=Depends(get_current_active_user)):

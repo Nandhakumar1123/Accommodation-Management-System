@@ -21,7 +21,7 @@ def test_manager_reads_and_writes_are_limited_to_assigned_buildings(client, data
     database_session.add_all([resident, first, second]); database_session.flush()
     floors = [Floor(building_id=b.id, floor_number=0, floor_name="Ground") for b in (first, second)]
     database_session.add_all(floors); database_session.flush()
-    rooms = [Room(floor_id=f.id, room_number="101", room_type="Shared", capacity=1, amenities=[], gender_policy="Mixed", status="Available") for f in floors]
+    rooms = [Room(floor_id=f.id, room_number="101", room_type="Shared", capacity=2, amenities=[], gender_policy="Mixed", status="Available") for f in floors]
     database_session.add_all(rooms); database_session.flush()
     beds = [Bed(room_id=r.id, bed_number="A", status="Available") for r in rooms]
     database_session.add_all(beds)

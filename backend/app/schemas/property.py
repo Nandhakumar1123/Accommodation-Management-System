@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 class PropertySchema(BaseModel):
     model_config = ConfigDict(from_attributes=True, extra="forbid")
@@ -36,24 +36,43 @@ class FloorOut(FloorCreate):
     id: int
     created_at: datetime
 
-class RoomCreate(PropertySchema):
+class RoomFields(PropertySchema):
     floor_id: int
     room_number: str = Field(min_length=1, max_length=40)
     room_type: str
-    capacity: int = Field(gt=0)
-    amenities: list[str] = []
+    capacity: int = Field(ge=2, le=4)
+    amenities: list[str] = Field(default_factory=list)
     gender_policy: str
     status: str = "Available"
+
+class RoomCreate(RoomFields):
+    bed_numbers: list[str] = Field(min_length=2, max_length=4)
+
+    @field_validator("bed_numbers")
+    @classmethod
+    def normalize_bed_numbers(cls, values: list[str]) -> list[str]:
+        normalized = [value.strip() for value in values]
+        if any(not value for value in normalized):
+            raise ValueError("Bed numbers cannot be blank")
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("Initial bed numbers must be unique")
+        return normalized
+
+    @model_validator(mode="after")
+    def initial_beds_fit_capacity(self):
+        if len(self.bed_numbers) > self.capacity:
+            raise ValueError("Initial bed count cannot exceed room capacity")
+        return self
 
 class RoomUpdate(PropertySchema):
     room_number: str | None = Field(default=None, min_length=1, max_length=40)
     room_type: str | None = None
-    capacity: int | None = Field(default=None, gt=0)
+    capacity: int | None = Field(default=None, ge=2, le=4)
     amenities: list[str] | None = None
     gender_policy: str | None = None
     status: str | None = None
 
-class RoomOut(RoomCreate):
+class RoomOut(RoomFields):
     id: int
     created_at: datetime
     updated_at: datetime
