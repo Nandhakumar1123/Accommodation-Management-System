@@ -47,7 +47,10 @@ def update(db, model, ident, values):
     if model is Floor and "floor_number" in values and values["floor_number"] is not None:
         building = get(db, Building, obj.building_id)
         if values["floor_number"] >= building.total_floors:
-            raise PropertyError("Floor number must be below the building total floors")
+            raise PropertyError(
+                f"Floor number must be between 0 and {building.total_floors - 1} for this building",
+                422,
+            )
     if model is Room:
         if values.get("room_type") is not None and values["room_type"] not in ("Single", "Double", "Triple", "Shared"):
             raise PropertyError("Invalid room type")
@@ -73,7 +76,11 @@ def delete(db, model, ident):
 
 def add_floor(db, data):
     building = get(db, Building, data["building_id"])
-    if data["floor_number"] >= building.total_floors: raise PropertyError("Floor number must be below the building total floors")
+    if data["floor_number"] >= building.total_floors:
+        raise PropertyError(
+            f"Floor number must be between 0 and {building.total_floors - 1} for this building",
+            422,
+        )
     return save(db, Floor(**data))
 
 def add_room(db, data):

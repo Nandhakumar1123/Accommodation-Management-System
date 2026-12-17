@@ -50,6 +50,16 @@ The API liveness check is `GET /api/health`. Database readiness is `GET /api/hea
 
 Protected routers can use `get_current_active_user` and `require_roles(...)` from `app.api.dependencies`. Admin and Accommodation Manager account provisioning is intentionally not exposed through public registration.
 
+### Demo account passwords
+
+The three demo accounts (`anish@gmail.com`, `nandy@gmail.com`, `ravi@gmail.com`) get their passwords from `python -m app.seed_demo`, which reads them from `DEMO_ADMIN_PASSWORD`, `DEMO_MANAGER_PASSWORD`, and `DEMO_RESIDENT_PASSWORD` environment variables or hidden interactive prompts and never displays them. To reset only these passwords later, run:
+
+```powershell
+python -m app.reset_demo_passwords
+```
+
+It prompts for each role's password (or reads the same `DEMO_*_PASSWORD` variables), updates only the three demo accounts, keeps them active, and never prints or stores plaintext passwords.
+
 ### First Admin account
 
 Public registration always creates a Resident and rejects role fields. To bootstrap the first Admin, an operator with access to the backend host and configured PostgreSQL connection runs this command from `backend/`:
@@ -143,6 +153,31 @@ Queries are parsed by deterministic rules into Pydantic-validated filters and ex
 No LLM integration is enabled or required. There is no external API key or LLM configuration; a future parser implementation would need to remain behind a validated structured-query interface and preserve these database-enforced access controls.
 
 The search feature reuses existing data and requires no database migration.
+
+## AI operations
+
+`POST /api/ai-operations/execute` accepts a plain-English command for all authenticated roles and an optional `confirmed` flag:
+
+```json
+{
+  "query": "Generate monthly bills for North House",
+  "confirmed": false,
+  "page": 1,
+  "page_size": 20
+}
+```
+
+The response reports `status` (`completed`, `confirmation_required`, or `unsupported`), an `intent`, a human-readable `summary` and `message`, extracted `parameters`, read-only `results`, and `requires_confirmation`.
+
+Commands are parsed by deterministic rules into validated intents — never generated SQL — and executed only through the existing property, allocation, billing, maintenance, occupancy, and recommendation services, so all capacity, availability, maintenance, and allocation-conflict checks still apply. Write operations return `confirmation_required` with a summary; resubmitting the same query with `confirmed: true` performs the change. Failures return clear messages and HTTP errors.
+
+Supported commands include:
+
+- Admin: create/update buildings, add rooms and beds, generate monthly bills, view unpaid bills and building occupancy, cancel allocations.
+- Accommodation Manager: add rooms and beds in assigned buildings, update room details, find available beds, allocate beds, generate bills for assigned buildings, view maintenance requests.
+- Resident: find beds within budget, request transfers, submit maintenance complaints, view rent and payment history, and request allocation cancellation.
+
+Role guards mirror the existing APIs: Managers are limited to buildings in their billing assignments, Residents can only act on their own records, and creating buildings is Admin-only. All changes are recorded in the audit log through the existing audit pipeline. No database migration is required.
 
 ## Notifications
 

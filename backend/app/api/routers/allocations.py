@@ -194,3 +194,13 @@ def transfer(
     _ensure_scope(db, current_user, _building_for_allocation(db, allocation_id))
     _ensure_scope(db, current_user, _building_for_bed(db, data.new_bed_id))
     return run(service.transfer_allocation, db, allocation_id, data.model_dump(), current_user.id)
+
+
+@router.post("/{allocation_id}/cancel", response_model=AllocationOut)
+def cancel(
+    allocation_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(operators),
+):
+    _ensure_scope(db, current_user, _building_for_allocation(db, allocation_id))
+    return run(service.cancel_allocation, db, allocation_id)
