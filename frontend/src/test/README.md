@@ -1,0 +1,1 @@
+Frontend component and interaction tests are run with Vitest and Testing Library.

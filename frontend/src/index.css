@@ -1,0 +1,60 @@
+@import '@fontsource-variable/manrope';
+@import 'tailwindcss';
+
+:root {
+  font-family: 'Manrope Variable', sans-serif;
+  color: #172a2a;
+  background: #f4f7f4;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+}
+
+button,
+a {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+::selection {
+  color: #fff;
+  background: #176f65;
+}
+
+@media print {
+  body {
+    background: #fff;
+  }
+
+  #root > div > header {
+    display: none;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  main {
+    max-width: none;
+    padding: 0 !important;
+  }
+
+  section {
+    break-inside: avoid;
+  }
+}

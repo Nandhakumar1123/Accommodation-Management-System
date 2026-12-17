@@ -1,0 +1,1 @@
+Add shared React providers here when application-wide state is introduced.
