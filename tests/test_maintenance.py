@@ -221,3 +221,73 @@ def test_invalid_transitions_and_resolution_notes_are_enforced(client: TestClien
     assert missing_notes.status_code == 422
     assert resolved.status_code == 200
     assert resolved.json()["resolved_at"] is not None
+
+
+def test_room_overview_groups_requests_filters_and_scopes_buildings(
+    client: TestClient, database_session: Session
+):
+    admin = make_user(database_session, UserRole.ADMIN, "Overview Admin")
+    manager = make_user(database_session, UserRole.ACCOMMODATION_MANAGER, "Overview Manager")
+    resident = make_resident(database_session, "Overview Resident")
+    first_building, _, first_room, first_bed = make_location(database_session)
+    second_building, _, second_room, _ = make_location(database_session)
+    assign_manager(database_session, manager, first_building)
+
+    first_request = client.post(
+        "/api/maintenance",
+        headers=headers(admin),
+        json=request_body(first_building, first_room, first_bed, reported_by=resident.id),
+    ).json()
+    urgent_request = client.post(
+        "/api/maintenance",
+        headers=headers(admin),
+        json=request_body(
+            first_building,
+            first_room,
+            first_bed,
+            reported_by=resident.id,
+            priority="Urgent",
+        ),
+    ).json()
+    client.post(
+        "/api/maintenance",
+        headers=headers(admin),
+        json=request_body(second_building, second_room, reported_by=resident.id),
+    )
+    assigned = client.patch(
+        f"/api/maintenance/{urgent_request['id']}/assign",
+        headers=headers(admin),
+        json={"assigned_to": admin.id},
+    )
+    assert assigned.status_code == 200
+
+    paged = client.get(
+        "/api/maintenance/rooms-overview?page=1&page_size=1",
+        headers=headers(admin),
+    )
+    assert paged.status_code == 200
+    assert paged.json()["total"] == 2
+    assert paged.json()["pages"] == 2
+    first_room_result = paged.json()["items"][0]
+    assert first_room_result["room_id"] == first_room.id
+    assert first_room_result["unresolved_request_count"] == 2
+    assert first_room_result["highest_unresolved_priority"] == "Urgent"
+    assert first_room_result["maintenance_status"] == "Assigned"
+    assert first_room_result["requests"][0]["assigned_staff_name"] == admin.full_name
+
+    filtered = client.get(
+        "/api/maintenance/rooms-overview?maintenance_status=Assigned&priority=Urgent",
+        headers=headers(admin),
+    )
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 1
+    assert [item["id"] for item in filtered.json()["items"][0]["requests"]] == [urgent_request["id"]]
+
+    scoped = client.get("/api/maintenance/rooms-overview", headers=headers(manager))
+    assert scoped.status_code == 200
+    assert {item["building_id"] for item in scoped.json()["items"]} == {first_building.id}
+    forbidden_building = client.get(
+        f"/api/maintenance/rooms-overview?building_id={second_building.id}",
+        headers=headers(manager),
+    )
+    assert forbidden_building.status_code == 404

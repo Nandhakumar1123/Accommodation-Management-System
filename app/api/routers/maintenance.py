@@ -17,6 +17,7 @@ from app.schemas.maintenance import (
     MaintenancePage,
     MaintenanceStatusUpdate,
     MaintenanceUpdate,
+    RoomMaintenanceOverviewPage,
 )
 from app.services import maintenance as service
 from app.services.billing import assigned_building_ids
@@ -142,6 +143,40 @@ def list_requests(
         status=status,
         building_id=building_id,
         reporter_id=reporter_id if reporter_id is not None else (-1 if current_user.role == UserRole.RESIDENT else None),
+        allowed_building_ids=scope,
+    )
+
+
+@router.get("/rooms-overview", response_model=RoomMaintenanceOverviewPage)
+def room_overview(
+    building_id: int | None = Query(None, gt=0),
+    maintenance_status: Literal["Open", "Assigned", "In Progress"] | None = None,
+    priority: Literal["Low", "Medium", "High", "Urgent"] | None = None,
+    search: Annotated[str | None, Query(max_length=100)] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 12,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(operators),
+):
+    scope = (
+        assigned_building_ids(db, current_user)
+        if current_user.role == UserRole.ACCOMMODATION_MANAGER
+        else None
+    )
+    if (
+        current_user.role == UserRole.ACCOMMODATION_MANAGER
+        and building_id is not None
+        and building_id not in (scope or [])
+    ):
+        raise HTTPException(status_code=404, detail="Building not found")
+    return service.room_maintenance_overview(
+        db,
+        page=page,
+        page_size=page_size,
+        building_id=building_id,
+        maintenance_status=maintenance_status,
+        priority=priority,
+        search=search,
         allowed_building_ids=scope,
     )
 

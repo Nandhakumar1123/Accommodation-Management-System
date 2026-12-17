@@ -328,6 +328,34 @@ def transfer_allocation(db: Session, allocation_id: int, values: dict, allocated
         raise
 
 
+def cancel_allocation(db: Session, allocation_id: int) -> dict:
+    try:
+        allocation = _get_allocation(db, allocation_id, lock=True)
+        if allocation.status != "Active":
+            raise AllocationError("Only active allocations can be cancelled", 409)
+        bed = _lock_bed(db, allocation.bed_id)
+        cancellation_date = date.today()
+        if cancellation_date < allocation.check_in_date:
+            raise AllocationError("An allocation cannot be cancelled before its check-in date", 422)
+        allocation.status = "Cancelled"
+        allocation.actual_check_out_date = cancellation_date
+        bed.status = "Available"
+        _notify_allocation(
+            db,
+            allocation,
+            title="Allocation cancelled",
+            message=(
+                f"Your allocation at {_location_text(db, bed.id)} was cancelled "
+                f"effective {cancellation_date}. The bed is now available."
+            ),
+        )
+        _commit(db)
+        return _format(_get_allocation(db, allocation_id))
+    except Exception:
+        db.rollback()
+        raise
+
+
 def _allocation_query():
     return (
         select(Allocation)

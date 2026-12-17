@@ -117,3 +117,35 @@ class MaintenancePage(BaseModel):
     page: int
     page_size: int
     pages: int
+
+
+class RoomMaintenanceRequestOut(BaseModel):
+    id: int
+    title: str
+    description: str
+    priority: MaintenancePriority
+    status: Literal["Open", "Assigned", "In Progress"]
+    created_at: datetime
+    assigned_to: int | None
+    assigned_staff_name: str | None
+
+
+class RoomMaintenanceOverviewItemOut(BaseModel):
+    room_id: int
+    building_id: int
+    building_name: str
+    floor_number: int
+    room_number: str
+    room_status: str
+    unresolved_request_count: int
+    highest_unresolved_priority: MaintenancePriority
+    maintenance_status: Literal["Open", "Assigned", "In Progress"]
+    requests: list[RoomMaintenanceRequestOut]
+
+
+class RoomMaintenanceOverviewPage(BaseModel):
+    items: list[RoomMaintenanceOverviewItemOut]
+    total: int
+    page: int
+    page_size: int
+    pages: int

@@ -67,6 +67,34 @@ def test_floor_creation_duplicate_and_invalid_building(database_session):
         floor(database_session, 999)
 
 
+def test_floor_api_restricts_floor_numbers_to_building_capacity(client, database_session):
+    headers = admin_headers(database_session)
+    b = building(database_session, building_code="FLOOR-API", total_floors=2)
+    floor(database_session, b.id)
+
+    valid = client.post(
+        "/api/properties/floors",
+        headers=headers,
+        json={"building_id": b.id, "floor_number": 1, "floor_name": "First"},
+    )
+    invalid = client.post(
+        "/api/properties/floors",
+        headers=headers,
+        json={"building_id": b.id, "floor_number": 2, "floor_name": "Second"},
+    )
+    duplicate = client.post(
+        "/api/properties/floors",
+        headers=headers,
+        json={"building_id": b.id, "floor_number": 1, "floor_name": "Duplicate"},
+    )
+
+    assert valid.status_code == 201
+    assert invalid.status_code == 422
+    assert invalid.json()["detail"] == "Floor number must be between 0 and 1 for this building"
+    assert duplicate.status_code == 409
+    assert database_session.query(Floor).filter_by(building_id=b.id).count() == 2
+
+
 def test_room_creation_duplicate_capacity_and_floor_reference(database_session):
     b = building(database_session)
     f = floor(database_session, b.id)

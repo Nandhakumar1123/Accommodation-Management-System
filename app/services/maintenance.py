@@ -400,3 +400,102 @@ def list_requests(
         "page_size": page_size,
         "pages": ceil(total / page_size) if total else 0,
     }
+
+
+def room_maintenance_overview(
+    db: Session,
+    *,
+    page: int = 1,
+    page_size: int = 12,
+    building_id: int | None = None,
+    maintenance_status: str | None = None,
+    priority: str | None = None,
+    search: str | None = None,
+    allowed_building_ids: list[int] | None = None,
+):
+    request_conditions = [MaintenanceRequest.status.in_(("Open", "Assigned", "In Progress"))]
+    if maintenance_status:
+        request_conditions.append(MaintenanceRequest.status == maintenance_status)
+    if priority:
+        request_conditions.append(MaintenanceRequest.priority == priority)
+
+    room_ids = (
+        select(Room.id)
+        .join(Floor, Room.floor_id == Floor.id)
+        .join(Building, Floor.building_id == Building.id)
+        .join(MaintenanceRequest, MaintenanceRequest.room_id == Room.id)
+        .where(*request_conditions)
+    )
+    if building_id is not None:
+        room_ids = room_ids.where(Building.id == building_id)
+    if allowed_building_ids is not None:
+        room_ids = room_ids.where(Building.id.in_(allowed_building_ids))
+    if search and search.strip():
+        room_ids = room_ids.where(Room.room_number.ilike(f"%{search.strip()}%"))
+    room_ids = room_ids.distinct()
+
+    total = db.scalar(select(func.count()).select_from(room_ids.subquery())) or 0
+    room_rows = db.execute(
+        select(Room, Floor.floor_number, Building.id, Building.name)
+        .join(Floor, Room.floor_id == Floor.id)
+        .join(Building, Floor.building_id == Building.id)
+        .where(Room.id.in_(room_ids))
+        .order_by(Building.name, Floor.floor_number, Room.room_number)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+
+    page_room_ids = [row[0].id for row in room_rows]
+    requests_by_room: dict[int, list[MaintenanceRequest]] = {}
+    if page_room_ids:
+        requests = db.scalars(
+            select(MaintenanceRequest)
+            .options(joinedload(MaintenanceRequest.assignee))
+            .where(
+                MaintenanceRequest.room_id.in_(page_room_ids),
+                *request_conditions,
+            )
+            .order_by(MaintenanceRequest.created_at.desc(), MaintenanceRequest.id.desc())
+        ).unique().all()
+        for request in requests:
+            requests_by_room.setdefault(request.room_id, []).append(request)
+
+    priority_rank = {"Low": 1, "Medium": 2, "High": 3, "Urgent": 4}
+    items = []
+    for room, floor_number, room_building_id, building_name in room_rows:
+        room_requests = requests_by_room[room.id]
+        items.append({
+            "room_id": room.id,
+            "building_id": room_building_id,
+            "building_name": building_name,
+            "floor_number": floor_number,
+            "room_number": room.room_number,
+            "room_status": room.status,
+            "unresolved_request_count": len(room_requests),
+            "highest_unresolved_priority": max(
+                room_requests,
+                key=lambda request: priority_rank[request.priority],
+            ).priority,
+            "maintenance_status": room_requests[0].status,
+            "requests": [
+                {
+                    "id": request.id,
+                    "title": request.title,
+                    "description": request.description,
+                    "priority": request.priority,
+                    "status": request.status,
+                    "created_at": request.created_at,
+                    "assigned_to": request.assigned_to,
+                    "assigned_staff_name": request.assignee.full_name if request.assignee else None,
+                }
+                for request in room_requests
+            ],
+        })
+
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": ceil(total / page_size) if total else 0,
+    }

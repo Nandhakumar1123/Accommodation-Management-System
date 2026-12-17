@@ -179,6 +179,23 @@ def test_checkout_and_repeated_checkout(client, database_session):
     assert repeated.status_code == 409
 
 
+def test_cancel_allocation_makes_bed_available(client, database_session):
+    admin = make_user(database_session, UserRole.ADMIN, "Admin User")
+    resident = make_resident(database_session, "Resident One")
+    _, _, _, beds = make_room(database_session)
+    created = allocate(client, admin, resident, beds[0]).json()
+
+    response = client.post(f"/api/allocations/{created['id']}/cancel", headers=auth(admin))
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "Cancelled"
+    assert response.json()["actual_check_out_date"] == date.today().isoformat()
+    database_session.refresh(beds[0])
+    assert beds[0].status == "Available"
+    repeated = client.post(f"/api/allocations/{created['id']}/cancel", headers=auth(admin))
+    assert repeated.status_code == 409
+
+
 def test_transfer_preserves_history_and_failed_transfer_rolls_back(client, database_session, monkeypatch):
     from app.services import allocations as allocation_service
 
